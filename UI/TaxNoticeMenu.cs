@@ -27,11 +27,18 @@ public class TaxNoticeMenu : IClickableMenu
     private int contentTop;
     private int contentBottom;
 
+    private bool isScrollDragCandidate;
+    private bool isScrollDragging;
+    private int scrollDragStartY;
+    private int scrollDragLastY;
+
     private readonly Rectangle closeButtonBounds;
     private Rectangle signatureClickBounds = Rectangle.Empty;
 
     private bool isSigned = false;
     private bool showSignatureRequiredWarning = false;
+
+    private const int ScrollDragThreshold = 8;
 
     public TaxNoticeMenu(
         LedgerService ledgerService,
@@ -68,6 +75,7 @@ public class TaxNoticeMenu : IClickableMenu
     public override void receiveLeftClick(int x, int y, bool playSound = true)
     {
         base.receiveLeftClick(x, y, playSound);
+        this.ResetScrollDrag();
 
         if (this.closeButtonBounds.Contains(x, y))
         {
@@ -104,6 +112,30 @@ public class TaxNoticeMenu : IClickableMenu
 
             return;
         }
+
+        if (this.IsPointInScrollableContentArea(x, y) && this.GetMaxScrollOffset() > 0)
+        {
+            this.isScrollDragCandidate = true;
+            this.scrollDragStartY = y;
+            this.scrollDragLastY = y;
+        }
+    }
+
+    public override void leftClickHeld(int x, int y)
+    {
+        base.leftClickHeld(x, y);
+        this.UpdateScrollDrag(y);
+    }
+
+    public override void releaseLeftClick(int x, int y)
+    {
+        base.releaseLeftClick(x, y);
+
+        if (!this.isScrollDragCandidate)
+            return;
+
+        this.UpdateScrollDrag(y);
+        this.ResetScrollDrag();
     }
 
     public override void receiveKeyPress(Keys key)
@@ -122,21 +154,70 @@ public class TaxNoticeMenu : IClickableMenu
 
     public override void receiveScrollWheelAction(int direction)
     {
-        int oldOffset = this.scrollOffset;
-
         if (direction > 0)
-            this.scrollOffset -= 64;
+            this.ChangeScrollOffset(-64, playSound: true);
         else if (direction < 0)
-            this.scrollOffset += 64;
+            this.ChangeScrollOffset(64, playSound: true);
+    }
 
+    private void UpdateScrollDrag(int y)
+    {
+        if (!this.isScrollDragCandidate)
+            return;
+
+        if (!this.isScrollDragging)
+        {
+            if (Math.Abs(y - this.scrollDragStartY) < ScrollDragThreshold)
+                return;
+
+            this.isScrollDragging = true;
+        }
+
+        int delta = this.scrollDragLastY - y;
+        this.scrollDragLastY = y;
+        this.ChangeScrollOffset(delta, playSound: false);
+    }
+
+    private void ChangeScrollOffset(int delta, bool playSound)
+    {
+        if (delta == 0)
+            return;
+
+        int oldOffset = this.scrollOffset;
         this.scrollOffset = Math.Clamp(
-            this.scrollOffset,
+            this.scrollOffset + delta,
             0,
             this.GetMaxScrollOffset()
         );
 
-        if (this.scrollOffset != oldOffset)
+        if (playSound && this.scrollOffset != oldOffset)
             Game1.playSound("shiny4");
+    }
+
+    private bool IsPointInScrollableContentArea(int x, int y)
+    {
+        Rectangle contentArea = new(
+            this.xPositionOnScreen + 70,
+            this.contentTop,
+            this.width - 140,
+            Math.Max(0, this.contentBottom - this.contentTop)
+        );
+
+        return contentArea.Contains(x, y);
+    }
+
+    private void ResetScrollDrag()
+    {
+        this.isScrollDragCandidate = false;
+        this.isScrollDragging = false;
+        this.scrollDragStartY = 0;
+        this.scrollDragLastY = 0;
+    }
+
+    protected override void cleanupBeforeExit()
+    {
+        this.ResetScrollDrag();
+        base.cleanupBeforeExit();
     }
 
     public override void draw(SpriteBatch b)

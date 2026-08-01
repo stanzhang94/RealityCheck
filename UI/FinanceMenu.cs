@@ -7,13 +7,14 @@ using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
 using RealityCheck.Models;
 using RealityCheck.Services;
+using StardewModdingAPI;
 using StardewValley;
 using StardewValley.ItemTypeDefinitions;
 using StardewValley.Menus;
 
 namespace RealityCheck.UI;
 
-public class FinanceMenu : IClickableMenu, IKeyboardSubscriber
+public class FinanceMenu : IClickableMenu
 {
     private readonly LedgerService ledgerService;
     private readonly AnalyticsService analyticsService;
@@ -47,7 +48,17 @@ public class FinanceMenu : IClickableMenu, IKeyboardSubscriber
 
     private readonly Dictionary<string, string> marketPriceSearchTextCache = new(StringComparer.OrdinalIgnoreCase);
 
-    private string marketPriceSearchText = string.Empty;
+    private readonly TextBox marketPriceSearchTextBox;
+
+    private TextBox? marketPriceSearchModalTextBox;
+
+    private string lastMarketPriceSearchText = string.Empty;
+
+    private string marketPriceSearchText
+    {
+        get => this.marketPriceSearchTextBox.Text ?? string.Empty;
+        set => this.marketPriceSearchTextBox.Text = value ?? string.Empty;
+    }
 
     private bool marketPriceSearchFocused;
 
@@ -143,7 +154,29 @@ public class FinanceMenu : IClickableMenu, IKeyboardSubscriber
         TotalMultiplier
     }
 
-    public bool Selected { get; set; }
+    private sealed class MarketPriceSearchInputMenu : TitleTextInputMenu
+    {
+        private readonly Action restoreParentMenu;
+
+        public MarketPriceSearchInputMenu(
+            string title,
+            NamingMenu.doneNamingBehavior doneNaming,
+            string initialText,
+            Action restoreParentMenu
+        )
+            : base(title, doneNaming, initialText, "RealityCheck.MarketPriceSearch", false)
+        {
+            this.restoreParentMenu = restoreParentMenu;
+        }
+
+        public override void update(GameTime time)
+        {
+            base.update(time);
+
+            if (Game1.activeClickableMenu is null)
+                this.restoreParentMenu();
+        }
+    }
 
     public FinanceMenu(
         LedgerService ledgerService,
@@ -159,6 +192,17 @@ public class FinanceMenu : IClickableMenu, IKeyboardSubscriber
         this.marketPriceService = marketPriceService;
         this.exchangeService = exchangeService;
         this.exchangeContractCatalogService = exchangeContractCatalogService;
+        this.marketPriceSearchTextBox = new TextBox(
+            null,
+            null,
+            Game1.smallFont,
+            Game1.textColor
+        )
+        {
+            Height = 38,
+            TitleText = "Search / 搜索",
+            textLimit = 80
+        };
 
         int x = GetMenuX();
         int y = GetMenuY();
@@ -183,6 +227,9 @@ public class FinanceMenu : IClickableMenu, IKeyboardSubscriber
 
         if (clickedCloseButton)
             return;
+
+        if (this.marketPriceSearchFocused && !this.marketPriceSearchBounds.Contains(x, y))
+            this.SetMarketPriceSearchFocused(false);
 
         if (this.TryHandleReportTabClick(x, y, playSound))
             return;
@@ -291,132 +338,76 @@ public class FinanceMenu : IClickableMenu, IKeyboardSubscriber
         }
     }
 
+    public override void update(GameTime time)
+    {
+        base.update(time);
+        this.SynchronizeMarketPriceSearchText();
+    }
+
     public override void receiveKeyPress(Keys key)
     {
-        if (this.currentTab == ReportTab.Market && this.selectedMarketPriceEntry is null && this.marketPriceSearchFocused)
+        if (this.marketPriceSearchFocused && key == Keys.Delete)
         {
-            if (key == Keys.Back && this.marketPriceSearchText.Length > 0)
-            {
-                this.marketPriceSearchText = this.marketPriceSearchText[..^1];
-                this.scrollOffset = 0;
-                Game1.playSound("tinyWhip");
-                return;
-            }
+            this.marketPriceSearchText = string.Empty;
+            this.SynchronizeMarketPriceSearchText();
+            Game1.playSound("tinyWhip");
+            return;
+        }
 
-            if (key == Keys.Delete && this.marketPriceSearchText.Length > 0)
-            {
-                this.marketPriceSearchText = string.Empty;
-                this.scrollOffset = 0;
-                Game1.playSound("tinyWhip");
-                return;
-            }
-
-            if (IsPotentialMarketPriceSearchKey(key))
-                return;
+        if (this.marketPriceSearchFocused && key == Keys.Escape)
+        {
+            this.SetMarketPriceSearchFocused(false);
+            return;
         }
 
         base.receiveKeyPress(key);
     }
 
-    private static bool IsPotentialMarketPriceSearchKey(Keys key)
+    private void SynchronizeMarketPriceSearchText()
     {
-        if (key >= Keys.A && key <= Keys.Z)
-            return true;
-
-        if (key >= Keys.D0 && key <= Keys.D9)
-            return true;
-
-        if (key >= Keys.NumPad0 && key <= Keys.NumPad9)
-            return true;
-
-        return key is Keys.Space
-            or Keys.OemPeriod
-            or Keys.OemComma
-            or Keys.OemMinus
-            or Keys.OemPlus;
-    }
-
-    public void RecieveTextInput(char inputChar)
-    {
-        if (!this.CanEditMarketPriceSearchText() || char.IsControl(inputChar))
+        string currentText = this.marketPriceSearchText;
+        if (string.Equals(currentText, this.lastMarketPriceSearchText, StringComparison.Ordinal))
             return;
 
-        this.marketPriceSearchText += inputChar;
+        this.lastMarketPriceSearchText = currentText;
         this.scrollOffset = 0;
-    }
-
-    public void RecieveTextInput(string text)
-    {
-        if (!this.CanEditMarketPriceSearchText() || string.IsNullOrEmpty(text))
-            return;
-
-        foreach (char c in text)
-        {
-            if (!char.IsControl(c))
-                this.marketPriceSearchText += c;
-        }
-
-        this.scrollOffset = 0;
-    }
-
-    public void RecieveCommandInput(char command)
-    {
-        if (!this.CanEditMarketPriceSearchText())
-            return;
-
-        if (command == '\b' && this.marketPriceSearchText.Length > 0)
-        {
-            this.marketPriceSearchText = this.marketPriceSearchText[..^1];
-            this.scrollOffset = 0;
-            Game1.playSound("tinyWhip");
-        }
-    }
-
-    public void RecieveSpecialInput(Keys key)
-    {
-        if (!this.CanEditMarketPriceSearchText())
-            return;
-
-        if (key == Keys.Back && this.marketPriceSearchText.Length > 0)
-        {
-            this.marketPriceSearchText = this.marketPriceSearchText[..^1];
-            this.scrollOffset = 0;
-            Game1.playSound("tinyWhip");
-            return;
-        }
-
-        if (key == Keys.Delete && this.marketPriceSearchText.Length > 0)
-        {
-            this.marketPriceSearchText = string.Empty;
-            this.scrollOffset = 0;
-            Game1.playSound("tinyWhip");
-            return;
-        }
-
-        if (key == Keys.Escape)
-            this.SetMarketPriceSearchFocused(false);
-    }
-
-    private bool CanEditMarketPriceSearchText()
-    {
-        return this.currentTab == ReportTab.Market
-            && this.selectedMarketPriceEntry is null
-            && this.marketPriceSearchFocused;
     }
 
     private void SetMarketPriceSearchFocused(bool focused)
     {
         this.marketPriceSearchFocused = focused;
-        this.Selected = focused;
+        this.marketPriceSearchTextBox.Selected = focused;
+    }
 
-        if (focused)
-        {
-            Game1.keyboardDispatcher.Subscriber = this;
-            return;
-        }
+    private void OpenAndroidMarketPriceSearchMenu()
+    {
+        this.SetMarketPriceSearchFocused(false);
 
-        if (ReferenceEquals(Game1.keyboardDispatcher.Subscriber, this))
+        MarketPriceSearchInputMenu inputMenu = new(
+            "Search / 搜索",
+            this.AcceptAndroidMarketPriceSearchText,
+            this.marketPriceSearchText,
+            this.RestoreFinanceMenuAfterMarketPriceSearch
+        );
+        this.marketPriceSearchModalTextBox = inputMenu.textBox;
+        Game1.activeClickableMenu = inputMenu;
+    }
+
+    private void AcceptAndroidMarketPriceSearchText(string text)
+    {
+        this.marketPriceSearchText = text;
+        this.SynchronizeMarketPriceSearchText();
+        this.RestoreFinanceMenuAfterMarketPriceSearch();
+    }
+
+    private void RestoreFinanceMenuAfterMarketPriceSearch()
+    {
+        if (ReferenceEquals(Game1.keyboardDispatcher.Subscriber, this.marketPriceSearchModalTextBox))
             Game1.keyboardDispatcher.Subscriber = null;
+
+        this.marketPriceSearchModalTextBox = null;
+        this.SetMarketPriceSearchFocused(false);
+        Game1.activeClickableMenu = this;
     }
 
     protected override void cleanupBeforeExit()
@@ -939,7 +930,11 @@ this.DrawLine(b, I18n.Get("finance.annual_income", new { amount = $"{this.analyt
         if (!this.marketPriceSearchBounds.Contains(x, y))
             return false;
 
-        this.SetMarketPriceSearchFocused(true);
+        if (Constants.TargetPlatform == GamePlatform.Android)
+            this.OpenAndroidMarketPriceSearchMenu();
+        else
+            this.SetMarketPriceSearchFocused(true);
+
         return true;
     }
 
@@ -1540,6 +1535,10 @@ this.DrawLine(b, I18n.Get("finance.annual_income", new { amount = $"{this.analyt
     private void DrawMarketPriceSearchBox(SpriteBatch b, int x, int y)
     {
         this.marketPriceSearchBounds = new Rectangle(x, y - 5, Math.Max(635, GetContentWidth() - 30), 38);
+        this.marketPriceSearchTextBox.X = this.marketPriceSearchBounds.X;
+        this.marketPriceSearchTextBox.Y = this.marketPriceSearchBounds.Y;
+        this.marketPriceSearchTextBox.Width = this.marketPriceSearchBounds.Width;
+        this.marketPriceSearchTextBox.Height = this.marketPriceSearchBounds.Height;
 
         Color backgroundColor = string.IsNullOrWhiteSpace(this.marketPriceSearchText)
             ? Color.White * 0.22f

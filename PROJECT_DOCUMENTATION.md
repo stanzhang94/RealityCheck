@@ -329,6 +329,14 @@ Financial Manual 里需要重点检查：
 - 此功能覆盖当前由 Financial Manual 统一滚动偏移控制的 Daily、Seasonal、Annual、Tax、Market Price 列表和商品历史详情。
 - 这是基础触屏操作补充，不包含菜单尺寸调整、惯性、回弹、Android 平台判断或完整 Android UI 重构。
 
+`1.4.3` 后续手机端交互补充：[F]
+
+- Exchange 创建页外层继续使用 `createPageScrollOffset` 像素滚动，商品列表和持仓列表继续分别使用 `commodityListScrollIndex`、`positionsListScrollIndex` 行索引滚动；三个区域均支持鼠标滚轮与按住鼠标左键或触摸拖动。
+- Exchange 拖动沿用约 8 像素阈值。商品行和持仓行的轻点选择延迟到松手处理；一旦达到拖动阈值，该次松手不会执行行操作。顶部标签、筛选、方向、期限、手数、创建、转账、补仓、平仓、交割和确认弹窗不启动拖动。
+- Market Price 搜索不再让 `FinanceMenu` 自身直接充当 `IKeyboardSubscriber`，而是由原版 `TextBox` 独占键盘订阅；搜索位置、尺寸、字符串和现有筛选逻辑保持不变。
+- PC 继续在原搜索框内使用实体键盘。Android 点击搜索框时进入原版 `TitleTextInputMenu`，完成或取消后返回同一个 Financial Manual 实例，因此当前标签、排序、收藏和滚动状态不会重建。
+- 本次仍不是完整 Android 适配；Android 系统键盘是否弹出、中文输入法、返回键和触摸手感必须由玩家实机验证。[U]
+
 Exchange UI 当前包含账户、创建合约、持仓等页面，并支持 Long/Short、保证金、平仓、交割和违约相关操作。[F]
 
 `1.4.2` Exchange 修复规则：[F]
@@ -501,8 +509,13 @@ dotnet build
 7. 快捷按钮只修改原有 `transferAmountText`：空值按 0 累加，连续点击可重复累加，清零恢复为空；累加使用 `int` 金额范围并防止溢出，非法文本仍显示原有无效金额提示。
 8. 五个快捷按钮使用两行紧凑布局，放在原存入和取出按钮右侧的既有空白中：第一行 3 个、第二行 2 个；绘制与点击共用同一组矩形，原输入框、存入、取出和状态提示位置均不变。
 9. 快捷按钮不会直接执行存入或取出。最终转账仍由 `RunTransferFromInput` 调用 `ExchangeService.TryDeposit` 或 `TryWithdraw`，继续分别校验玩家钱包余额和交易所可用现金。
+10. Exchange 创建页外层、商品列表和持仓列表接入与 Financial Manual 一致的按住拖动生命周期。外层按像素滚动，两个列表按现有行高换算行索引；滚轮与拖动共用原变量和 Clamp 边界。
+11. 商品行和持仓行改为轻点松手后选择；达到 8 像素拖动阈值后吞掉该次行点击。快速拖动在松手时还会用起点和终点距离复核，固定按钮和确认弹窗不进入拖动候选。
+12. Market Price 搜索使用原版 `TextBox` 作为唯一键盘订阅者，保留 PC 中英文键盘输入、退格、清空和失焦。Android 使用 SMAPI 的 `Constants.TargetPlatform` 进入原版 `TitleTextInputMenu`，提交或取消后返回原来的 Financial Manual。
 
 Android 端的触摸事件映射、拖动手感、快捷金额按钮点击和不同设备布局无法仅靠桌面构建确认，仍需玩家在 Android 实机中验证。[U]
+
+本次后续补充的 Exchange 拖动防误触、Market Price 系统键盘与中文输入法也无法仅靠桌面构建确认，仍需玩家在 Android 实机中验证。[U]
 
 ## 15. 旧资料来源索引
 
@@ -526,6 +539,8 @@ Android 端的触摸事件映射、拖动手感、快捷金额按钮点击和不
 - `1.4.2` 三项修复已完成人工验收，但完整 UI 全量回归仍需在后续发布检查中持续执行。[U]
 - `1.4.3` Financial Manual 拖动滚动尚未完成 Android 玩家实机验证；需要确认触摸拖动、边界和松手防误触在实际设备上的表现。[U]
 - `1.4.3` Exchange 快捷金额按钮尚未完成 Android 玩家实机验证；需要确认五个按钮的触摸命中、连续累加、清零、布局和原金额输入共存表现。[U]
+- `1.4.3` Exchange 创建页外层、商品列表和持仓列表拖动尚未完成 Android 玩家实机验证；需要确认滚动方向、边界、行距换算和松手防误触。[U]
+- `1.4.3` Market Price 原版文字输入流程尚未完成 Android 玩家实机验证；需要确认系统键盘、中文输入法、完成、取消、返回键和 Subscriber 清理。[U]
 - 房产税、经营资产税、所得税公式已经从源码确认，但没有在本次任务中用实际存档跨周结算重新验算。[U]
 - Exchange 完整交易生命周期在本次任务中未进游戏验证。[U]
 - 旧资料里的部分 1.0、1.1、1.2.0、1.2.1 叙述来自邮件摘要，不等同于当前源码事实。[P]

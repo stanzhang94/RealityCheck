@@ -37,6 +37,14 @@ public class ExchangeMenu : IClickableMenu
         DeliveryDefault
     }
 
+    private enum ScrollDragTarget
+    {
+        None,
+        CreatePage,
+        CommodityList,
+        PositionsList
+    }
+
     private const int CommodityListVisibleRows = 9;
     private const int CommodityListRowHeight = 32;
     private const int PositionsListVisibleRows = 8;
@@ -47,6 +55,7 @@ public class ExchangeMenu : IClickableMenu
     private const int TransferQuickWideButtonWidth = 93;
     private const int TransferQuickButtonHeight = 38;
     private const int TransferQuickButtonGap = 6;
+    private const int ScrollDragThreshold = 8;
 
     private readonly ExchangeService exchangeService;
     private readonly ExchangeContractCatalogService? catalogService;
@@ -112,6 +121,12 @@ public class ExchangeMenu : IClickableMenu
     private string pendingDeliveryDefaultContractId = string.Empty;
     private DeliveryModalKind deliveryModalKind = DeliveryModalKind.None;
     private string deliveryModalContractId = string.Empty;
+    private ScrollDragTarget scrollDragTarget;
+    private bool isScrollDragging;
+    private int scrollDragStartX;
+    private int scrollDragStartY;
+    private int scrollDragLastY;
+    private int scrollDragListRemainder;
 
 
     private sealed class PositionsLayout
@@ -249,6 +264,7 @@ public class ExchangeMenu : IClickableMenu
     public override void receiveLeftClick(int x, int y, bool playSound = true)
     {
         base.receiveLeftClick(x, y, playSound);
+        this.ResetScrollDrag();
 
         if (this.deliveryModalKind != DeliveryModalKind.None)
         {
@@ -310,12 +326,78 @@ public class ExchangeMenu : IClickableMenu
         if (this.currentPage == ExchangePage.Positions)
         {
             this.transferInputSelected = false;
+
+            PositionsLayout layout = this.GetPositionsLayout();
+            if (this.IsPositionsFixedControlAtPoint(x, y, layout))
+            {
+                this.HandlePositionsClick(x, y);
+                return;
+            }
+
+            if (layout.ListBounds.Contains(x, y))
+            {
+                this.BeginScrollDrag(ScrollDragTarget.PositionsList, x, y);
+                return;
+            }
+
             this.HandlePositionsClick(x, y);
             return;
         }
 
         this.transferInputSelected = false;
+
+        CreateLayout createLayout = this.GetCreateLayout();
+        if (this.IsCreateFixedControlAtPoint(x, y, createLayout))
+        {
+            this.HandleCreateClick(x, y);
+            return;
+        }
+
+        if (createLayout.CommodityList.Contains(x, y))
+        {
+            this.BeginScrollDrag(ScrollDragTarget.CommodityList, x, y);
+            return;
+        }
+
+        if (createLayout.Viewport.Contains(x, y) && createLayout.MaxScroll > 0)
+        {
+            this.BeginScrollDrag(ScrollDragTarget.CreatePage, x, y);
+            return;
+        }
+
         this.HandleCreateClick(x, y);
+    }
+
+    public override void leftClickHeld(int x, int y)
+    {
+        base.leftClickHeld(x, y);
+        this.UpdateScrollDrag(y);
+    }
+
+    public override void releaseLeftClick(int x, int y)
+    {
+        base.releaseLeftClick(x, y);
+
+        if (this.scrollDragTarget == ScrollDragTarget.None)
+            return;
+
+        this.UpdateScrollDrag(y);
+
+        ScrollDragTarget target = this.scrollDragTarget;
+        bool shouldHandleDeferredClick = !this.isScrollDragging
+            && Math.Abs(y - this.scrollDragStartY) < ScrollDragThreshold;
+        int clickX = this.scrollDragStartX;
+        int clickY = this.scrollDragStartY;
+
+        this.ResetScrollDrag();
+
+        if (!shouldHandleDeferredClick)
+            return;
+
+        if (target == ScrollDragTarget.CommodityList)
+            this.HandleCreateClick(clickX, clickY);
+        else if (target == ScrollDragTarget.PositionsList)
+            this.HandlePositionsClick(clickX, clickY);
     }
 
     public override void receiveScrollWheelAction(int direction)
@@ -328,43 +410,154 @@ public class ExchangeMenu : IClickableMenu
 
             if (layout.CommodityList.Contains(mouseX, mouseY))
             {
-                List<ExchangeContractSpec> contracts = this.GetFilteredCatalog();
-                int maxCommodityScroll = Math.Max(0, contracts.Count - CommodityListVisibleRows);
-                if (maxCommodityScroll > 0)
-                {
-                    this.commodityListScrollIndex += direction < 0 ? 1 : -1;
-                    this.ClampCommodityListScrollIndex(contracts.Count);
-                    Game1.playSound("shiny4");
-                }
-
+                this.ChangeCommodityListScroll(direction < 0 ? 1 : -1, playSound: true);
                 return;
             }
 
             if (layout.Viewport.Contains(mouseX, mouseY))
             {
-                this.createPageScrollOffset += direction < 0 ? 48 : -48;
-                this.ClampCreatePageScroll(layout);
+                this.ChangeCreatePageScroll(direction < 0 ? 48 : -48);
                 return;
             }
         }
 
         if (this.currentPage == ExchangePage.Positions)
         {
-            PositionsLayout layout = this.GetPositionsLayout();
-            int count = this.GetSortedPositions().Count;
-            int visibleRows = this.GetPositionsVisibleRows(layout);
-            int maxScroll = Math.Max(0, count - visibleRows);
-            if (maxScroll > 0)
-            {
-                this.positionsListScrollIndex += direction < 0 ? 1 : -1;
-                this.ClampPositionsListScrollIndex(count);
-                Game1.playSound("shiny4");
-            }
-
+            this.ChangePositionsListScroll(direction < 0 ? 1 : -1, playSound: true);
             return;
         }
 
         base.receiveScrollWheelAction(direction);
+    }
+
+    private void BeginScrollDrag(ScrollDragTarget target, int x, int y)
+    {
+        this.scrollDragTarget = target;
+        this.isScrollDragging = false;
+        this.scrollDragStartX = x;
+        this.scrollDragStartY = y;
+        this.scrollDragLastY = y;
+        this.scrollDragListRemainder = 0;
+    }
+
+    private void UpdateScrollDrag(int y)
+    {
+        if (this.scrollDragTarget == ScrollDragTarget.None)
+            return;
+
+        if (!this.isScrollDragging)
+        {
+            if (Math.Abs(y - this.scrollDragStartY) < ScrollDragThreshold)
+                return;
+
+            this.isScrollDragging = true;
+        }
+
+        int delta = this.scrollDragLastY - y;
+        this.scrollDragLastY = y;
+        if (delta == 0)
+            return;
+
+        if (this.scrollDragTarget == ScrollDragTarget.CreatePage)
+        {
+            this.ChangeCreatePageScroll(delta);
+            return;
+        }
+
+        int rowHeight = this.scrollDragTarget == ScrollDragTarget.CommodityList
+            ? CommodityListRowHeight
+            : PositionsListRowHeight;
+        this.scrollDragListRemainder += delta;
+        int rowDelta = this.scrollDragListRemainder / rowHeight;
+        if (rowDelta == 0)
+            return;
+
+        this.scrollDragListRemainder -= rowDelta * rowHeight;
+        if (this.scrollDragTarget == ScrollDragTarget.CommodityList)
+            this.ChangeCommodityListScroll(rowDelta, playSound: false);
+        else
+            this.ChangePositionsListScroll(rowDelta, playSound: false);
+    }
+
+    private void ChangeCreatePageScroll(int delta)
+    {
+        if (delta == 0)
+            return;
+
+        this.createPageScrollOffset += delta;
+        this.ClampCreatePageScroll();
+    }
+
+    private void ChangeCommodityListScroll(int rowDelta, bool playSound)
+    {
+        if (rowDelta == 0)
+            return;
+
+        int previousIndex = this.commodityListScrollIndex;
+        this.commodityListScrollIndex += rowDelta;
+        this.ClampCommodityListScrollIndex(this.GetFilteredCatalog().Count);
+
+        if (playSound && this.commodityListScrollIndex != previousIndex)
+            Game1.playSound("shiny4");
+    }
+
+    private void ChangePositionsListScroll(int rowDelta, bool playSound)
+    {
+        if (rowDelta == 0)
+            return;
+
+        int previousIndex = this.positionsListScrollIndex;
+        List<ExchangePosition> positions = this.GetSortedPositions();
+        this.positionsListScrollIndex += rowDelta;
+        this.ClampPositionsListScrollIndex(positions.Count);
+
+        if (playSound && this.positionsListScrollIndex != previousIndex)
+            Game1.playSound("shiny4");
+    }
+
+    private bool IsCreateFixedControlAtPoint(int x, int y, CreateLayout layout)
+    {
+        return layout.FilterAll.Contains(x, y)
+            || layout.FilterArtisan.Contains(x, y)
+            || layout.FilterVegetable.Contains(x, y)
+            || layout.FilterFruit.Contains(x, y)
+            || layout.CommodityUp.Contains(x, y)
+            || layout.CommodityDown.Contains(x, y)
+            || layout.LongButton.Contains(x, y)
+            || layout.ShortButton.Contains(x, y)
+            || layout.Term7Button.Contains(x, y)
+            || layout.Term14Button.Contains(x, y)
+            || layout.Term28Button.Contains(x, y)
+            || layout.LotsMinusButton.Contains(x, y)
+            || layout.LotsPlusButton.Contains(x, y)
+            || layout.CreateButton.Contains(x, y);
+    }
+
+    private bool IsPositionsFixedControlAtPoint(int x, int y, PositionsLayout layout)
+    {
+        return layout.UpButton.Contains(x, y)
+            || layout.DownButton.Contains(x, y)
+            || layout.TopUpButton.Contains(x, y)
+            || layout.ClosePositionButton.Contains(x, y)
+            || layout.DepositDeliveryButton.Contains(x, y)
+            || layout.ExecuteDeliveryButton.Contains(x, y)
+            || layout.ClaimDeliveryButton.Contains(x, y);
+    }
+
+    private void ResetScrollDrag()
+    {
+        this.scrollDragTarget = ScrollDragTarget.None;
+        this.isScrollDragging = false;
+        this.scrollDragStartX = 0;
+        this.scrollDragStartY = 0;
+        this.scrollDragLastY = 0;
+        this.scrollDragListRemainder = 0;
+    }
+
+    protected override void cleanupBeforeExit()
+    {
+        this.ResetScrollDrag();
+        base.cleanupBeforeExit();
     }
 
 
@@ -509,6 +702,7 @@ public class ExchangeMenu : IClickableMenu
 
         if (layout.CreateButton.Contains(x, y))
         {
+            this.ResetScrollDrag();
             this.confirmCreateOpen = true;
             Game1.playSound("smallSelect");
         }
@@ -2717,6 +2911,7 @@ public class ExchangeMenu : IClickableMenu
         if (position is null)
             return;
 
+        this.ResetScrollDrag();
         this.deliveryModalContractId = position.ContractId;
         if (string.Equals(position.Direction, ExchangePosition.DirectionLong, StringComparison.OrdinalIgnoreCase))
             this.deliveryModalKind = DeliveryModalKind.LongDelivery;

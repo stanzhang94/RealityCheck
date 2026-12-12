@@ -194,6 +194,33 @@ public class MarketPriceService
             .ToList();
     }
 
+    internal bool TryGetAgedRoe(string key, string parentId, out Item? roe, out int basePrice)
+    {
+        // Reconstruct the standard product from the original fish, even if the
+        // last sale in the ledger used a different quality or profit margin.
+        roe = null;
+        basePrice = 0;
+        vanillaPriceProbeDepth++;
+        try
+        {
+            roe = ArtisanIdentityService.CreateAgedRoe(key, parentId);
+            if (roe is null)
+                return false;
+
+            basePrice = roe.sellToStorePrice(-1L);
+            return basePrice >= MarketCategoryResolver.MinimumMarketManagedBaseUnitPrice;
+        }
+        catch (Exception ex)
+        {
+            this.monitor.Log($"Skipping aged roe for {parentId}: {ex.Message}", LogLevel.Warn);
+            return false;
+        }
+        finally
+        {
+            vanillaPriceProbeDepth--;
+        }
+    }
+
     private void AddDiscoveredFlavoredArtisanEntries(
         List<MarketPriceTableEntry> entries,
         HashSet<string> entryKeys,
@@ -216,12 +243,22 @@ public class MarketPriceService
             if (entryKeys.Contains(entry.MarketCommodityKey))
                 continue;
 
-            int baseUnitPrice = Math.Max(0, entry.BaseUnitPrice);
+            Item? iconItem;
+            int baseUnitPrice;
+            if (entry.ItemId == ArtisanIdentityService.AgedRoeId)
+            {
+                if (!this.TryGetAgedRoe(entry.MarketCommodityKey, entry.ParentItemId, out iconItem, out baseUnitPrice))
+                    continue;
+            }
+            else
+            {
+                iconItem = this.TryCreateIconItem(entry.ItemId);
+                baseUnitPrice = Math.Max(0, entry.BaseUnitPrice);
+            }
 
             if (baseUnitPrice < MarketCategoryResolver.MinimumMarketManagedBaseUnitPrice)
                 continue;
 
-            Item? iconItem = this.TryCreateIconItem(entry.ItemId);
             MarketCategoryResult category = new()
             {
                 Category = "FlavoredArtisan",
@@ -291,19 +328,9 @@ public class MarketPriceService
         if (!string.Equals(entry.Type, "Income", StringComparison.OrdinalIgnoreCase))
             return false;
 
-        if (string.IsNullOrWhiteSpace(entry.MarketCommodityKey))
-            return false;
-
-        if (!entry.MarketCommodityKey.StartsWith("Artisan:", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        if (string.IsNullOrWhiteSpace(entry.ParentItemId))
-            return false;
-
-        if (entry.BaseUnitPrice <= 0)
-            return false;
-
-        return true;
+        return entry.BaseUnitPrice > 0
+            && MarketCategoryResolver.CanListDiscoveredArtisan(
+                entry.ItemId, entry.MarketCommodityKey, entry.ParentItemId);
     }
 
     private Item? TryCreateIconItem(string itemId)
@@ -322,13 +349,28 @@ public class MarketPriceService
     }
 
     public void UpdateAllMarketPricesForToday(
-        IEnumerable<LedgerEntry>? ledgerEntries = null
+        IEnumerable<LedgerEntry>? ledgerEntries = null,
+        IReadOnlyList<ExchangePosition>? positions = null
     )
     {
         if (!Context.IsWorldReady)
             return;
 
-        _ = this.GetSellableObjectMarketPriceTable(ledgerEntries);
+        var rows = this.GetSellableObjectMarketPriceTable(ledgerEntries);
+        if (positions is null || positions.Count == 0)
+            return;
+
+        // An older save can still have a position after its discovery row is gone.
+        // Keep settling the position without listing a new contract.
+        var priced = rows.Select(row => row.MarketCommodityKey).ToHashSet(StringComparer.Ordinal);
+        foreach (var position in positions)
+        {
+            if (position.IsOpenLike() && position.ItemId == ArtisanIdentityService.AgedRoeId
+                && priced.Add(position.MarketCommodityKey)
+                && this.TryGetAgedRoe(position.MarketCommodityKey, position.ParentItemId, out Item? roe, out int price)
+                && roe is not null)
+                this.GetShopSaleMarketUnitPrice(roe, price);
+        }
     }
 
     public bool ShouldApplyMarketPricing(

@@ -31,6 +31,7 @@ public sealed class MarketCategoryResolver
         "(O)344",           // Jelly
         "(O)348",           // Wine
         "(O)350",           // Juice
+        ArtisanIdentityService.AgedRoeId,
         "(O)SmokedFish",
         "(O)DriedMushrooms",
         "(O)DriedFruit"
@@ -39,6 +40,32 @@ public sealed class MarketCategoryResolver
     public MarketCategoryResolver(ArtisanIdentityService artisanIdentityService)
     {
         this.artisanIdentityService = artisanIdentityService;
+    }
+
+    internal static bool IsRetiredTemplate(string key)
+    {
+        return key is "(O)812" or "812" or "447" || GenericFlavoredArtisanTemplateIds.Contains(key);
+    }
+
+    internal static bool IsRetiredContract(string itemId, string key, string parentId)
+    {
+        if (IsRetiredTemplate(key))
+            return true;
+
+        if (key?.StartsWith("Artisan:", StringComparison.Ordinal) == true)
+            return !CanListDiscoveredArtisan(itemId, key, parentId);
+
+        return IsRetiredTemplate(itemId);
+    }
+
+    internal static bool CanListDiscoveredArtisan(string itemId, string key, string parentId)
+    {
+        // Old income rows may outlive their ingredient, or refer to a product
+        // (e.g. unprocessed roe) which never passed the market category filter.
+        return ArtisanIdentityService.IsValidDiscoveredIdentity(itemId, key, parentId)
+            && !string.IsNullOrEmpty(itemId) && itemId.StartsWith("(O)", StringComparison.Ordinal)
+            && Game1.objectData.TryGetValue(itemId[3..], out var product)
+            && MarketCategoryWhitelist.Contains(product.Category);
     }
 
     public MarketCategoryResult Resolve(
@@ -51,6 +78,9 @@ public sealed class MarketCategoryResolver
 
         int safeBaseUnitPrice = Math.Max(0, baseUnitPrice);
         string itemId = item.QualifiedItemId ?? string.Empty;
+        if (!itemId.StartsWith("(O)", StringComparison.Ordinal) || !Game1.objectData.ContainsKey(itemId[3..]))
+            return MarketCategoryResult.NotManaged("UnknownObject");
+
         string category = this.ResolveBaseCategory(item);
         ArtisanIdentity identity = this.artisanIdentityService.Resolve(item);
         bool isFlavoredArtisan = IsFlavoredArtisanIdentity(identity);
@@ -146,7 +176,12 @@ public sealed class MarketCategoryResolver
             return false;
 
         string itemId = item.QualifiedItemId ?? string.Empty;
-        return GenericFlavoredArtisanTemplateIds.Contains(itemId);
+        // Fixed products like wild honey have no parent. A declared but unresolved
+        // ingredient must never fall back to a shared market quote.
+        return GenericFlavoredArtisanTemplateIds.Contains(itemId)
+            || (item is StardewValley.Object obj
+                && (ArtisanIdentityService.HasParent(obj)
+                    || (obj.preserve.Value.HasValue && itemId != "(O)340")));
     }
 
     private string ResolveBaseCategory(Item item)

@@ -352,7 +352,10 @@ public class ModEntry : Mod
         this.ledgerService?.Load();
         this.exchangeService?.Load();
         this.marketTrendService?.Load();
-        this.marketPriceService?.UpdateAllMarketPricesForToday(this.ledgerService?.GetEntries());
+        if (this.marketPriceService is not null && this.exchangeService is not null)
+            this.marketTrendService?.MigrateArtisanPrices(this.marketPriceService, this.exchangeService);
+
+        this.marketPriceService?.UpdateAllMarketPricesForToday(this.ledgerService?.GetEntries(), this.exchangeService?.GetPositions());
     }
 
     private void OnSaving(object? sender, SavingEventArgs e)
@@ -390,7 +393,7 @@ public class ModEntry : Mod
 
     private void OnMarketPriceDayStarted(object? sender, DayStartedEventArgs e)
     {
-        this.marketPriceService?.UpdateAllMarketPricesForToday(this.ledgerService?.GetEntries());
+        this.marketPriceService?.UpdateAllMarketPricesForToday(this.ledgerService?.GetEntries(), this.exchangeService?.GetPositions());
     }
 
 

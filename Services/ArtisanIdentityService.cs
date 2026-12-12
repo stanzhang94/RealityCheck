@@ -8,6 +8,8 @@ namespace RealityCheck.Services;
 
 public sealed class ArtisanIdentityService
 {
+    internal const string AgedRoeId = "(O)447";
+
     public ArtisanIdentityService(IMonitor monitor)
     {
     }
@@ -18,21 +20,87 @@ public sealed class ArtisanIdentityService
             return CreateFallbackIdentity(string.Empty);
 
         string itemId = item.QualifiedItemId ?? string.Empty;
-        string fallbackKey = itemId;
+
+        // Aged roe stores the original fish ID, not the intermediate roe ID.
+        // Goby is a vanilla fish with a non-numeric ID in Stardew Valley 1.6.
+        if (itemId == AgedRoeId)
+        {
+            if (item is not StardewValley.Object roe
+                || roe.preserve.Value != StardewValley.Object.PreserveType.AgedRoe
+                || !IsRoeFish(roe.preservedParentSheetIndex.Value))
+                return CreateFallbackIdentity(itemId);
+
+            string fishId = $"(O){roe.preservedParentSheetIndex.Value}";
+            return new ArtisanIdentity($"Artisan:AgedRoe:{fishId}", fishId);
+        }
 
         string? preserveType = this.TryReadPreserveType(item);
-        int? parentIndex = this.TryReadPreservedParentSheetIndex(item)
-            ?? this.TryReadPreservedParentSheetIndexFromContextTags(item);
 
-        if (string.IsNullOrWhiteSpace(preserveType) || parentIndex is null || parentIndex.Value < 0)
-            return CreateFallbackIdentity(fallbackKey);
+        // Don't infer a different parent from tags when an explicit ID is unknown.
+        string? parent = item is StardewValley.Object obj && HasParent(obj)
+            ? obj.preservedParentSheetIndex.Value
+            : (this.TryReadPreservedParentSheetIndex(item)
+                ?? this.TryReadPreservedParentSheetIndexFromContextTags(item))?.ToString();
 
-        string parentItemId = $"(O){parentIndex.Value}";
+        if (!IsKnownNumericParent(parent) || !IsKnownPreserveType(preserveType))
+            return CreateFallbackIdentity(itemId);
+
+        string parentItemId = $"(O){parent}";
 
         return new ArtisanIdentity(
             MarketCommodityKey: $"Artisan:{preserveType}:{parentItemId}",
             ParentItemId: parentItemId
         );
+    }
+
+    internal static bool HasParent(StardewValley.Object item)
+    {
+        string? id = item.preservedParentSheetIndex.Value;
+        return !string.IsNullOrWhiteSpace(id) && id != "-1";
+    }
+
+    private static bool IsKnownNumericParent(string? id)
+    {
+        return int.TryParse(id, out int index) && index >= 0 && id == index.ToString()
+            && Game1.objectData.ContainsKey(id);
+    }
+
+    private static bool IsKnownPreserveType(string? name)
+    {
+        return !string.IsNullOrEmpty(name) && name != "AgedRoe"
+            && Enum.IsDefined(typeof(StardewValley.Object.PreserveType), name);
+    }
+
+    private static bool IsRoeFish(string? id)
+    {
+        // Sturgeon roe becomes caviar, which has a separate, fixed item ID.
+        return id is not null && id != "698" && (id == "Goby" || IsKnownNumericParent(id))
+            && Game1.objectData.TryGetValue(id, out var fish) && fish.Category == -4
+            && fish.ContextTags?.Contains("fish_has_roe") == true;
+    }
+
+    internal static bool IsValidDiscoveredIdentity(string itemId, string key, string parentId)
+    {
+        if (string.IsNullOrEmpty(parentId) || !parentId.StartsWith("(O)", StringComparison.Ordinal)
+            || string.IsNullOrEmpty(key) || !key.StartsWith("Artisan:", StringComparison.Ordinal))
+            return false;
+
+        string id = parentId[3..];
+        if (itemId == AgedRoeId)
+            return key == $"Artisan:AgedRoe:{parentId}" && IsRoeFish(id);
+
+        string[] parts = key.Split(':');
+        return parts.Length == 3 && parts[2] == parentId && IsKnownPreserveType(parts[1])
+            && IsKnownNumericParent(id);
+    }
+
+    internal static StardewValley.Object? CreateAgedRoe(string key, string parentId)
+    {
+        if (!IsValidDiscoveredIdentity(AgedRoeId, key, parentId))
+            return null;
+
+        var fish = ItemRegistry.Create<StardewValley.Object>(parentId);
+        return ItemRegistry.GetObjectTypeDefinition().CreateFlavoredAgedRoe(fish);
     }
 
     public static ArtisanIdentity CreateFallbackIdentity(string itemId)

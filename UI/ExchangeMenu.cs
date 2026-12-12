@@ -1642,7 +1642,8 @@ public class ExchangeMenu : IClickableMenu
         b.Draw(Game1.staminaRect, chart, Color.White * 0.10f);
         this.DrawRectangleOutline(b, chart, 1, Color.Black * 0.22f);
 
-        int linePrice = CalculateLiquidationPrice(position.OpenPrice, position.Direction);
+        int linePrice = Math.Max(0, CalculateLiquidationPrice(position.OpenPrice, position.Direction)
+            + position.PriceRebaseOffset);
         int min = Math.Max(0, Math.Min(points.Min(p => p.MarketUnitPrice), linePrice));
         int max = Math.Max(1, Math.Max(points.Max(p => p.MarketUnitPrice), linePrice));
         if (max <= min)
@@ -2999,6 +3000,9 @@ public class ExchangeMenu : IClickableMenu
 
     private int GetPositionDisplayPrice(ExchangePosition position)
     {
+        if (!position.IsOpenLike() && position.ItemId == ArtisanIdentityService.AgedRoeId && position.CurrentPrice > 0)
+            return position.CurrentPrice;
+
         ExchangeContractSpec? currentSpec = this.catalog.FirstOrDefault(spec => string.Equals(spec.MarketCommodityKey, position.MarketCommodityKey, StringComparison.OrdinalIgnoreCase));
         if (currentSpec is not null && currentSpec.MarketUnitPrice > 0)
             return currentSpec.MarketUnitPrice;
@@ -3011,7 +3015,7 @@ public class ExchangeMenu : IClickableMenu
 
     private int CalculateUnrealizedProfit(ExchangePosition position, int currentPrice)
     {
-        int delta = currentPrice - position.OpenPrice;
+        int delta = currentPrice - position.OpenPrice - position.PriceRebaseOffset;
         if (string.Equals(position.Direction, ExchangePosition.DirectionShort, StringComparison.OrdinalIgnoreCase))
             delta = -delta;
 

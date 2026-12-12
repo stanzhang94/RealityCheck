@@ -20,18 +20,19 @@ Reality Check 是 Stan 的 Stardew Valley 本地 SMAPI Mod，用财务报表、�
 | --- | --- | --- |
 | Mod 名称 | Reality Check | `manifest.json` [F] |
 | 作者 | Stan | `manifest.json` [F] |
-| 当前版本 | `1.4.3` | `manifest.json` [F] |
+| 当前版本 | `1.4.4` | `manifest.json` [F] |
 | UniqueID | `Stan.RealityCheck` | `manifest.json` [F] |
 | Entry DLL | `RealityCheck.dll` | `manifest.json` [F] |
 | 最低 SMAPI API | `4.0.0` | `manifest.json` [F] |
 | .NET TargetFramework | `net6.0` | `RealityCheck.csproj` [F] |
 | 主要依赖 | `Pathoschild.Stardew.ModBuildConfig` `4.3.0`，`Lib.Harmony` `2.3.3` | `RealityCheck.csproj` [F] |
 | 默认 Financial Manual 热键 | `O` | `Data/ModConfig.cs` [F] |
-| Stardew Valley 版本 | 面向 Stardew Valley 1.6 系列的 SMAPI Mod | 旧 README 和依赖环境推断 [P] |
-| 项目根目录 | `/Users/stan/code/RealityCheck` | 当前 Codex 工作区 [F] |
+| 本地构建环境 | Stardew Valley 1.6.15、SMAPI 4.5.2、.NET SDK 8.0.428 | Windows 构建与程序集核对 [F] |
+| Windows 源码目录 | `D:\RealityCheck` | 本地开发环境，其他电脑按实际路径配置 [F] |
 | 当前工作流 | `main` 单线开发，当前任务不创建 PR | 本次任务要求和当前 git 状态 [F] |
-| 最近一次 `dotnet build` | `1.4.3` Financial Manual 拖动滚动与 Exchange 快捷金额按钮已正常构建并部署，0 warning、0 error | 本地构建结果 [F] |
-| release zip | 使用正式发布结构生成 `RealityCheck-1.4.2.zip` | 本次发布任务 [F] |
+| 最近一次 `dotnet build` | `1.4.4` Release 构建，0 警告、0 错误 | 本地构建结果 [F] |
+| Nexus 安装包 | `RealityCheck-1.4.4.zip`，顶层目录为 `RealityCheck/`，只包含 DLL、manifest 和 5 个翻译文件 | 本次打包清单 [F] |
+| 当前验证 | `1.4.4` 自动化验证通过，真实存档与游戏内验证待反馈 | 见 13.2 [F][U] |
 | 游戏内 UI 验证 | `1.4.2` 三项修复已完成人工测试；`1.4.3` 拖动滚动尚需玩家实机验证 | Stan 人工验收与当前任务范围 [F][U] |
 
 `1.4.3` 为 Financial Manual 增加按住鼠标左键或触摸后上下拖动正文滚动，并为 Exchange 转账金额增加触屏快捷按钮；这不是完整 Android UI 适配，不改变财务、税务、市场价格、Exchange 资金口径或存档逻辑。[F]
@@ -290,6 +291,16 @@ scaleMultiplier:
 
 旧市场资料说明：1.3.x 的重点是让价格波动有惯性、有上下限、不会长期单向漂移，同时保留玩家能观察到的 Market Price 反馈。[P]
 
+### 9.2 腌鱼籽和原料识别（1.4.4）
+
+- 生鱼籽 `(O)812` 的分类为 -23，不参与物价波动。鱼子酱 `(O)445` 维持独立报价。原版腌鱼籽 `(O)447` 按鱼种生成 `Artisan:AgedRoe:(O)<鱼种ID>`，包括原版虾虎鱼 `Goby`。鲟鱼籽加工为鱼子酱。[F]
+- 腌鱼籽使用游戏根据原料鱼生成的普通品质成品作为起点。后续按各自的历史价格递推。原料传导取对应鱼类当日综合变化的 50%，另计成品自身的趋势与日波动。商店和出货箱只在最终价格上计算一次品质。[F]
+- 商品分类和普通品质售价至少 10g 的门槛保持不变。卖出记录不能绕过分类和原料校验。无来源的通用模板或无法确认来源的加工品使用游戏自身售价，正常记账，不生成独立行情或新合约。固定商品如野蜂蜜保留原有规则。[F]
+- 交易所另行校验商品身份、价格历史和合约资格。重新建立行情后，符合条件的商品至少需要两个日期的有效价格记录才能开新仓。有仓位但缺少销售记录时仅维护持仓结算报价。[F]
+- 这次只修复原版腌鱼籽，未增加第三方 Mod 兼容。胡萝卜、西蓝花、金皮西葫芦和霜瓜的原料按既有规则波动。它们的腌菜、汁、果酱、酒或果干仍按游戏售价出售，本版保留此行为。[F]
+
+相关代码见 `ArtisanIdentityService`、`MarketCategoryResolver`、`MarketPriceService`、`ExchangeContractCatalogService` 和 `ExchangeService`。[F]
+
 ## 10. 财务报表系统
 
 财务报表由账本和统计服务支持，主要在 Financial Manual 中展示。[F]
@@ -414,6 +425,14 @@ Reality Check 会写入 SMAPI save data。不要随便改这些结构。[F]
 
 任何字段删除、改名、类型变化，都可能影响旧存档读取。必须先设计迁移方案并得到 Stan 明确确认。[F]
 
+### 12.1 旧存档升级到 1.4.4
+
+1. 建议先备份整个存档。替换 Mod 文件并保留个人 `config.json`，正常读档即可。无需控制台指令或新开农场。[F]
+2. `ModEntry.OnSaveLoaded` 读取账本、交易所和市场数据后，在刷新当日行情和交易所日结前执行 `MarketTrendService.MigrateArtisanPrices`。每个存档单独记录 `AgedRoePriceMigrationVersion = 1`。完成游戏保存后保留标记，未保存退出则下次从上次存档重新处理。[F]
+3. 重建各鱼种腌鱼籽的标准价和趋势，包括原先正常的该类行情。清除失效模板、生鱼籽及无法识别来源的加工品行情。已入库的待交割空单保留对应交割记录。其他正常商品不重置。若无法取得有效鱼种的基价，日志会提示延期并在后续读档重试。[F]
+4. 有效持仓保留开仓价和原保证金。重设当前价与上次结算价，通过 `ExchangePosition.PriceRebaseOffset` 扣除本次修正对浮盈亏和图表参考线的影响。下一次真实涨跌按原规则结算，原保证金仍有触发追加或强平的风险。[F]
+5. 失效合约按最后结算价平仓，释放剩余保证金，不额外增减账户现金。已经有交割库存的待交割空单继续原流程，未足额交货仍适用原违约规则。钱包、已完成交易和历史税单不追溯调整。[F]
+
 ## 13. 构建、安装、测试
 
 构建：
@@ -467,6 +486,12 @@ dotnet build
 
 上述三组 `1.4.2` 游戏内人工测试均已通过。[F]
 
+### 13.2 1.4.4 验证范围
+
+在 Windows、Stardew Valley 1.6.15 和 SMAPI 4.5.2 程序集环境下，以内存数据模拟读档、日结、保存和再次读档。489 项断言通过，覆盖 70 种原版腌鱼籽、品质和利润率、商店与出货箱计价、历史隔离、存量持仓、失效合约和交割库存。测试没有读写玩家存档。[F]
+
+游戏内验收待玩家反馈。核对不同鱼种的悬停价、单件和整组实际到账，以及首次升级、过夜、再读档后的合约和保证金。反馈应包含游戏与 SMAPI 版本、鱼种、品质、利润率、出售渠道、显示单价、数量和到账金额。[U]
+
 ## 14. 版本历史 / Change Log
 
 | 版本/节点 | 内容摘要 | 来源 |
@@ -485,6 +510,7 @@ dotnet build
 | `1.4.1` | UI layout update。 | git commit `88dac9c` [F] |
 | `1.4.2` | 修复品质售价、大额多头原子交割，以及快速生长作物和果树产物的 7 日合约资格。 | `manifest.json`、git commits `90e6e61`、`bc8cf2d`、当前源码与人工验收 [F] |
 | `1.4.3` | Financial Manual 增加按住鼠标左键或触摸上下拖动正文滚动；Exchange 账户页增加共用原输入金额的快捷按钮。 | `manifest.json`、`UI/FinanceMenu.cs`、`UI/ExchangeMenu.cs` [F] |
+| `1.4.4` | 修复腌鱼籽计价与历史，校验交易资格，旧存档自动迁移。 | `CHANGELOG.md`、第 9.2、12.1、13.2 节 [F] |
 
 ### 14.1 Reality Check 1.4.2 正式记录
 
@@ -517,6 +543,10 @@ Android 端的触摸事件映射、拖动手感、快捷金额按钮点击和不
 
 本次后续补充的 Exchange 拖动防误触、Market Price 系统键盘与中文输入法也无法仅靠桌面构建确认，仍需玩家在 Android 实机中验证。[U]
 
+### 14.3 Reality Check 1.4.4 正式记录
+
+2026-12-12。已完成腌鱼籽独立定价、旧档行情重建和失效合约处理。玩家可见的中文及英文说明见 `CHANGELOG.md`。首次更新建议备份存档，发布包不带个人配置。未执行 Nexus 发布或实机验收。[F]
+
 ## 15. 旧资料来源索引
 
 | 来源 | 摘要 | 状态 |
@@ -535,7 +565,7 @@ Android 端的触摸事件映射、拖动手感、快捷金额按钮点击和不
 
 ## 16. 当前未确认事项
 
-- Nexus 页面、文件列表、posts、bugs 和公开 version history 尚未确认。[U]
+- 1.4.4 的 Nexus 发布与真实存档验证尚待确认。2026-12-10 的玩家反馈报告记录的是更新前的情况。[U]
 - `1.4.2` 三项修复已完成人工验收，但完整 UI 全量回归仍需在后续发布检查中持续执行。[U]
 - `1.4.3` Financial Manual 拖动滚动尚未完成 Android 玩家实机验证；需要确认触摸拖动、边界和松手防误触在实际设备上的表现。[U]
 - `1.4.3` Exchange 快捷金额按钮尚未完成 Android 玩家实机验证；需要确认五个按钮的触摸命中、连续累加、清零、布局和原金额输入共存表现。[U]

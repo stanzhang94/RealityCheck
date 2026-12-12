@@ -43,6 +43,8 @@ public class ExchangeContractCatalogService
         "348",
         "(O)350", // Juice: generic template without parent vegetable.
         "350",
+        ArtisanIdentityService.AgedRoeId,
+        "447",
         "(O)SmokedFish",
         "SmokedFish",
         "(O)DriedMushrooms",
@@ -152,7 +154,8 @@ public class ExchangeContractCatalogService
             return false;
 
         if (IsFlavoredArtisan(entry))
-            return true;
+            return MarketCategoryResolver.CanListDiscoveredArtisan(
+                entry.ItemId, entry.MarketCommodityKey, entry.ParentItemId);
 
         if (ExcludedRawCommodityItemIds.Contains(entry.ItemId))
             return false;
@@ -378,6 +381,9 @@ public class ExchangeContractCatalogService
     {
         if (entry is null || string.IsNullOrWhiteSpace(entry.ItemId))
             return null;
+
+        if (entry.ItemId == ArtisanIdentityService.AgedRoeId)
+            return entry.IconItem;
 
         Item? item = TryCreateItem(entry.ItemId);
         if (item is null)

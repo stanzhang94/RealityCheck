@@ -2,7 +2,15 @@
 
 Reality Check 是 Stan 的 Stardew Valley 本地 SMAPI Mod。
 
-当前源码版本是 `1.4.3`。项目包含财务报表、税务、医保、市场价格、Financial Manual 和 Pelican Town Commodity Exchange。
+当前源码版本是 `1.4.4`。项目包含财务报表、税务、医保、市场价格、Financial Manual 和 Pelican Town Commodity Exchange。
+
+## 1.4.4 升级说明
+
+腌鱼籽按鱼种独立定价。生鱼籽及来源无法识别的加工品按游戏售价结算，不再凭销售记录进入交易所。详见 [中英文更新日志](CHANGELOG.md)。
+
+建议先备份存档，再将安装包中的 `RealityCheck` 文件夹放入 `Mods`，保留个人 `config.json`，避免重复安装。首次读档自动重建腌鱼籽行情，正常保存后不再重复修复。失效合约按最后结算价平仓并释放剩余保证金，已经存入交割货物的待交割空单沿用原流程。既往交易不补差价。
+
+本版已通过自动化测试，尚未进入真实游戏存档验收。反馈价格异常时请附鱼种、品质、利润率、出售渠道、单价、数量和实际到账金额。
 
 ## 阅读入口
 

@@ -37,6 +37,9 @@ public class ExchangePosition
 
     public int OpenPrice { get; set; } = 0;
 
+    // The part of a price change caused by save repair, never trading profit.
+    public int PriceRebaseOffset { get; set; }
+
     public int LastSettlementPrice { get; set; } = 0;
 
     public int CurrentPrice { get; set; } = 0;

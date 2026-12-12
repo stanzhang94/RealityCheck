@@ -119,6 +119,32 @@ public class ExchangeService
         return this.data.Account.Positions;
     }
 
+    internal bool HasPendingGoods(ExchangePosition position)
+    {
+        return position.Status == ExchangePosition.StatusPendingDelivery
+            && position.Direction == ExchangePosition.DirectionShort
+            && this.GetDeliveryStorageQuantity(position) > 0;
+    }
+
+    internal void CloseRetiredPosition(ExchangePosition position)
+    {
+        // Don't call TryClosePosition: it reprices against the invalid quote
+        // and saves the account before the market migration has completed.
+        int last = position.LastSettlementPrice > 0 ? position.LastSettlementPrice
+            : position.CurrentPrice > 0 ? position.CurrentPrice : position.OpenPrice;
+        string reason = I18n.Get("exchange.history_close_position", new
+        {
+            contract = position.ContractId, name = position.DisplayName, settlement = 0
+        });
+
+        position.CurrentPrice = position.LastSettlementPrice = last;
+        position.Status = ExchangePosition.StatusClosed;
+        position.PositionMargin = 0; // CashBalance already includes the locked margin.
+        position.MarginCallDateIndex = position.MarginCallRequiredTopUp = 0;
+        position.LastRiskMessage = reason;
+        this.AddHistory("Close Position", reason, 0, position.ContractId);
+    }
+
     public IReadOnlyList<ExchangeAccountHistoryEntry> GetAccountHistory()
     {
         this.EnsureLoadedForCurrentSave();
@@ -269,7 +295,8 @@ public class ExchangeService
             return false;
         }
 
-        if (spec is null || string.IsNullOrWhiteSpace(spec.MarketCommodityKey))
+        if (spec is null || string.IsNullOrWhiteSpace(spec.MarketCommodityKey)
+            || MarketCategoryResolver.IsRetiredContract(spec.ItemId, spec.MarketCommodityKey, spec.ParentItemId))
         {
             message = I18n.Get("exchange.error_invalid_contract");
             return false;
@@ -1506,8 +1533,18 @@ public class ExchangeService
 
         try
         {
-            Item item = ItemRegistry.Create(position.ItemId);
-            this.ApplyArtisanIdentityToItem(item, position);
+            Item? item;
+            if (position.ItemId == ArtisanIdentityService.AgedRoeId && IsFlavoredArtisanPosition(position))
+            {
+                item = ArtisanIdentityService.CreateAgedRoe(position.MarketCommodityKey, position.ParentItemId);
+                if (item is null)
+                    return null;
+            }
+            else
+            {
+                item = ItemRegistry.Create(position.ItemId);
+                this.ApplyArtisanIdentityToItem(item, position);
+            }
             item.Stack = quantity;
 
             if (item is StardewValley.Object obj)

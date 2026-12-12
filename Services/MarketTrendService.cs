@@ -13,6 +13,7 @@ public class MarketTrendService
 {
     private const string SaveDataKey = "market-trend-state";
     private const int MaxHistoryDays = 28;
+    private const int AgedRoePriceMigrationVersion = 1;
     private const string RecursiveDailyPricingModelVersion = "16.7-recursive-daily-v1";
     private const string ShortTrendDurationPricingModelVersion = "16.8-short-trend-duration-v1";
     private const string CurrentPricingModelVersion = "16.9-market-balance-v1";
@@ -50,6 +51,120 @@ public class MarketTrendService
         this.EnsureCollections();
         this.MigratePricingModelIfNeeded();
         this.loadedSaveId = this.GetCurrentSaveId();
+    }
+
+    // Run after all three save sections have loaded and before the first market
+    // refresh or exchange settlement. Never infer a fish from an old generic row.
+    internal void MigrateArtisanPrices(MarketPriceService prices, ExchangeService exchange)
+    {
+        if (!Context.IsWorldReady || this.data.AgedRoePriceMigrationVersion >= AgedRoePriceMigrationVersion)
+            return;
+
+        const string roePrefix = "Artisan:AgedRoe:";
+        var positions = exchange.GetPositions()
+            .Where(p => p.IsOpenLike() || p.Status == ExchangePosition.StatusPendingDelivery)
+            .ToList();
+        var keys = this.data.PriceHistory.Keys.Concat(this.data.TrendStates.Keys)
+            .Concat(positions.Select(p => p.MarketCommodityKey))
+            .Where(key => !string.IsNullOrEmpty(key))
+            .ToHashSet(StringComparer.Ordinal);
+        var retired = new HashSet<string>(StringComparer.Ordinal);
+        var products = new Dictionary<string, (Item Item, int BasePrice)>();
+
+        foreach (string key in keys)
+        {
+            if (MarketCategoryResolver.IsRetiredTemplate(key))
+            {
+                retired.Add(key);
+                continue;
+            }
+            if (!key.StartsWith("Artisan:", StringComparison.Ordinal))
+                continue;
+
+            if (key.StartsWith(roePrefix, StringComparison.Ordinal))
+            {
+                string parent = key[roePrefix.Length..];
+                if (!ArtisanIdentityService.IsValidDiscoveredIdentity(ArtisanIdentityService.AgedRoeId, key, parent))
+                    retired.Add(key);
+                else if (prices.TryGetAgedRoe(key, parent, out Item? item, out int price) && item is not null)
+                    products.Add(key, (item, price));
+                else
+                {
+                    // A temporary game-data failure must not liquidate a valid position.
+                    this.monitor.Log($"Deferring aged roe migration: no base price for {key}.", LogLevel.Warn);
+                    return;
+                }
+                continue;
+            }
+
+            string[] parts = key.Split(':');
+            string parentId = parts.Length == 3 ? parts[2] : string.Empty;
+            this.data.TrendStates.TryGetValue(key, out var state);
+            string itemId = state?.ItemId ?? string.Empty;
+            if (key.StartsWith("Artisan:Roe:", StringComparison.Ordinal)
+                || !ArtisanIdentityService.IsValidDiscoveredIdentity(itemId, key, parentId)
+                || (itemId.Length > 0 && !MarketCategoryResolver.CanListDiscoveredArtisan(itemId, key, parentId)))
+                retired.Add(key);
+        }
+
+        var delisted = positions.Where(p => retired.Contains(p.MarketCommodityKey)
+            || MarketCategoryResolver.IsRetiredContract(p.ItemId, p.MarketCommodityKey, p.ParentItemId))
+            .ToList();
+        var protectedKeys = delisted.Where(exchange.HasPendingGoods)
+            .Select(p => p.MarketCommodityKey).ToHashSet(StringComparer.Ordinal);
+
+        // Reset both the recursive price and the trend that was driven by it.
+        // A copy of each index lets us abandon a failed rebuild before touching contracts.
+        var previousHistory = this.data.PriceHistory;
+        var previousTrends = this.data.TrendStates;
+        this.data.PriceHistory = new(previousHistory, previousHistory.Comparer);
+        this.data.TrendStates = new(previousTrends, previousTrends.Comparer);
+        var rebuilt = new Dictionary<string, int>();
+        try
+        {
+            foreach (string key in retired.Except(protectedKeys).Concat(products.Keys))
+            {
+                this.data.PriceHistory.Remove(key);
+                this.data.TrendStates.Remove(key);
+            }
+            foreach (var (key, product) in products)
+            {
+                int price = prices.GetShopSaleMarketUnitPrice(product.Item, product.BasePrice);
+                if (price <= 0 || !this.data.PriceHistory.ContainsKey(key))
+                    throw new InvalidOperationException($"Missing rebuilt price for {key}.");
+                rebuilt.Add(key, price);
+            }
+        }
+        catch (Exception ex)
+        {
+            this.data.PriceHistory = previousHistory;
+            this.data.TrendStates = previousTrends;
+            this.monitor.Log($"Deferring aged roe migration: {ex}", LogLevel.Warn);
+            return;
+        }
+
+        int closed = 0, rebased = 0;
+        foreach (var position in delisted)
+        {
+            if (exchange.HasPendingGoods(position))
+                continue;
+            exchange.CloseRetiredPosition(position);
+            closed++;
+        }
+        foreach (var position in positions)
+        {
+            if (!position.IsOpenLike() || string.IsNullOrEmpty(position.MarketCommodityKey)
+                || !rebuilt.TryGetValue(position.MarketCommodityKey, out int price))
+                continue;
+
+            int last = position.LastSettlementPrice > 0 ? position.LastSettlementPrice : position.OpenPrice;
+            position.PriceRebaseOffset += price - last;
+            position.CurrentPrice = position.LastSettlementPrice = price;
+            rebased++;
+        }
+
+        this.data.AgedRoePriceMigrationVersion = AgedRoePriceMigrationVersion;
+        this.monitor.Log($"Aged roe migration complete: rebuilt={rebuilt.Count}, rebased={rebased}, closed={closed}, protected={protectedKeys.Count}.", LogLevel.Info);
     }
 
     public void Save()
